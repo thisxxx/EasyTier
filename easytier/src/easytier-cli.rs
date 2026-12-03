@@ -2359,10 +2359,28 @@ impl<'a> CommandHandler<'a> {
         self.print_results(&results, |networks| {
             for (idx, (k, v)) in networks.iter().enumerate() {
                 println!("{} Network Name: {}", idx + 1, k);
+                // 外来网络里每个 peer 的 hostname / 虚拟 IP 只在 OSPF 路由表里，
+                // 建个 peer_id -> route 的索引补到输出上。
+                let route_of = |peer_id: u32| {
+                    v.routes
+                        .iter()
+                        .find(|route| route.peer_id == peer_id)
+                };
                 for peer in v.peers.iter() {
+                    let route = route_of(peer.peer_id);
+                    let hostname = route
+                        .map(|route| route.hostname.as_str())
+                        .filter(|hostname| !hostname.is_empty())
+                        .unwrap_or("-");
+                    let ipv4 = route
+                        .and_then(|route| route.ipv4_addr.as_ref())
+                        .map(|ip| ip.to_string())
+                        .unwrap_or_else(|| "-".to_string());
                     println!(
-                        "  peer_id: {}, peer_conn_count: {}, conns: [ {} ]",
+                        "  peer_id: {}, hostname: {}, ipv4: {}, peer_conn_count: {}, conns: [ {} ]",
                         peer.peer_id,
+                        hostname,
+                        ipv4,
                         peer.conns.len(),
                         peer.conns
                             .iter()

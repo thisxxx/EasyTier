@@ -157,6 +157,8 @@ message ForeignNetworkEntryPb {
   bytes network_secret_digest = 2;
   uint32 my_peer_id_for_this_network = 3;
   repeated TrustedKeyInfoPb trusted_keys = 4;
+  // OSPF route table of this foreign network, carrying hostname / ipv4 / cost.
+  repeated Route routes = 5;
 }
 
 message ListForeignNetworkResponse {
