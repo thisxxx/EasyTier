@@ -370,10 +370,33 @@ fn validate_bound_identifier(
     Ok(())
 }
 
+fn core_route_to_api(
+    route: crate::proto::core_peer::peer::Route,
+) -> easytier_proto::api::instance::Route {
+    // `From<RoutePeerInfo>` 归零了 next_hop / cost / latency（那是给 peer_rpc 用的），
+    // 这里要原样保留 OSPF 算出来的路径信息。
+    let next_hop_peer_id = route.next_hop_peer_id;
+    let cost = route.cost;
+    let path_latency = route.path_latency;
+    let next_hop_peer_id_latency_first = route.next_hop_peer_id_latency_first;
+    let cost_latency_first = route.cost_latency_first;
+    let path_latency_latency_first = route.path_latency_latency_first;
+
+    let mut api: easytier_proto::api::instance::Route = route.into();
+    api.next_hop_peer_id = next_hop_peer_id;
+    api.cost = cost;
+    api.path_latency = path_latency;
+    api.next_hop_peer_id_latency_first = next_hop_peer_id_latency_first;
+    api.cost_latency_first = cost_latency_first;
+    api.path_latency_latency_first = path_latency_latency_first;
+    api
+}
+
 fn foreign_network_info_to_api(info: ForeignNetworkEntryInfo) -> ForeignNetworkEntryPb {
     ForeignNetworkEntryPb {
         network_secret_digest: info.network_secret_digest,
         my_peer_id_for_this_network: info.my_peer_id_for_this_network,
+        routes: info.routes.into_iter().map(core_route_to_api).collect(),
         peers: info
             .peers
             .into_iter()

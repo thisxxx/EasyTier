@@ -307,6 +307,8 @@ pub struct ForeignNetworkEntryInfo {
     pub my_peer_id_for_this_network: PeerId,
     pub peers: Vec<ForeignNetworkPeerInfo>,
     pub trusted_keys: Vec<ForeignNetworkTrustedKeyInfo>,
+    /// OSPF route table of this foreign network, carries hostname / ipv4 / cost.
+    pub routes: Vec<CoreRoute>,
 }
 
 #[auto_impl::auto_impl(&, Arc)]
@@ -1263,6 +1265,7 @@ impl ForeignNetworkManager {
                     .to_vec(),
                 my_peer_id_for_this_network: item.my_peer_id,
                 peers: Default::default(),
+                routes: item.peer_map.list_route_infos().await,
                 trusted_keys: if include_trusted_keys {
                     item.peer_context
                         .list_trusted_keys(&item.network.network_name)
