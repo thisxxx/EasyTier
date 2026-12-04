@@ -11,10 +11,13 @@
 //!   default and `--no-tun` disables it.
 //! * `private_mode` — only networks admitted by `--private-group` (or sharing
 //!   this node's secret) may join.
-//! * `enable_exit_node`, `enable_kcp_proxy`, `latency_first`,
-//!   `relay_all_peer_rpc` — see `default_flags`.
+//! * `latency_first` — pick the lowest-latency path when several exist.
+//! * `--kcp-proxy` opt-in — KCP-encapsulates this node's outbound TCP streams
+//!   for lossy links. Off by default: lite nodes sit behind home routers and
+//!   never act as exit nodes or relay hubs, so `enable_exit_node` and
+//!   `relay_all_peer_rpc` stay disabled entirely.
 
-use std::{ffi::OsString, str::FromStr as _, sync::Arc};
+use std::{ffi::OsString, net::IpAddr, str::FromStr as _, sync::Arc};
 
 use anyhow::Context as _;
 use cidr::{Ipv4Cidr, Ipv4Inet};
@@ -50,8 +53,15 @@ Options:
                                system hostname (32 chars max)
   --ipv4 <CIDR>                static virtual address, e.g. 10.126.126.1/24
   -d, --dhcp                   let the network assign a virtual address instead
-      --tun                    create the virtual NIC (needs /dev/net/tun);
-                               without it this node is relay / subnet proxy only
+      --no-tun                  do not create the virtual NIC (relay / subnet
+                               proxy only, no kernel routes are installed)
+      --kcp-proxy               KCP-proxy this node's outbound TCP streams
+                               (helps on lossy UDP paths; off by default)
+      --exit-node <IP,...>      route this node's traffic through the given
+                               exit node(s), virtual IPv4/IPv6 addresses;
+                               priority follows list order (--exit-node).
+                               NOTE: lite nodes never act as exit nodes, they
+                               can only use one.
   -p, --peers <URL,...>        peers to connect to, e.g. tcp://1.2.3.4:11010
   -l, --listeners <URL,...>    listeners, e.g. tcp://0.0.0.0:11010
                                defaults to tcp+udp on 0.0.0.0:11010
@@ -87,6 +97,8 @@ struct Options {
     listeners: Vec<String>,
     no_listener: bool,
     no_tun: bool,
+    kcp_proxy: bool,
+    exit_nodes: Vec<String>,
     proxy_networks: Vec<String>,
     private_groups: Vec<String>,
     console_log_level: Option<String>,
@@ -153,6 +165,11 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
             }
             "--no-listener" => options.no_listener = true,
             "--no-tun" => options.no_tun = true,
+            "--kcp-proxy" => options.kcp_proxy = true,
+            "--exit-node" | "--exit-nodes" => push_list(
+                &mut options.exit_nodes,
+                take_value(&flag, inline, &mut args)?,
+            ),
             "-n" | "--proxy-networks" => push_list(
                 &mut options.proxy_networks,
                 take_value(&flag, inline, &mut args)?,
@@ -179,12 +196,12 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
 /// a bare command line gets.
 fn default_flags() -> FlagsPatch {
     FlagsPatch {
-        enable_exit_node: Some(true),
-        enable_kcp_proxy: Some(true),
         latency_first: Some(true),
         private_mode: Some(true),
-        relay_all_peer_rpc: Some(true),
         use_smoltcp: Some(true),
+        // lite 节点永远不当出口、不当枢纽：写死 false，关死入口。
+        enable_exit_node: Some(false),
+        relay_all_peer_rpc: Some(false),
         ..Default::default()
     }
 }
@@ -298,6 +315,25 @@ fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
             no_tun: Some(true),
             ..Default::default()
         });
+    }
+    // KCP 代理按需开启：丢包链路优化，默认关。
+    if options.kcp_proxy {
+        config.patch_flags(FlagsPatch {
+            enable_kcp_proxy: Some(true),
+            ..Default::default()
+        });
+    }
+
+    // 客户端出口节点：把自己流量交给别的节点出网（lite 不做出口，只用出口）。
+    if !options.exit_nodes.is_empty() {
+        let nodes = options
+            .exit_nodes
+            .iter()
+            .map(|raw| {
+                IpAddr::from_str(raw).with_context(|| format!("invalid --exit-node {raw:?}"))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        config.set_exit_nodes(nodes);
     }
 
     Ok(config)
@@ -457,13 +493,50 @@ mod tests {
 
         assert_eq!(flags.private_mode, Some(true));
         assert_eq!(flags.use_smoltcp, Some(true));
-        assert_eq!(flags.enable_kcp_proxy, Some(true));
-        assert_eq!(flags.enable_exit_node, Some(true));
         assert_eq!(flags.latency_first, Some(true));
-        assert_eq!(flags.relay_all_peer_rpc, Some(true));
+        // lite 节点都在内网里：不当出口、不当枢纽，写死关掉。
+        assert_eq!(flags.enable_exit_node, Some(false));
+        assert_eq!(flags.relay_all_peer_rpc, Some(false));
+        assert_eq!(flags.enable_kcp_proxy, None);
         // 这些交回 core 默认值：TUN 默认开、代理走用户态自动 NAT。
         assert_eq!(flags.no_tun, None);
         assert_eq!(flags.proxy_forward_by_system, None);
+    }
+
+    #[test]
+    fn kcp_proxy_is_off_by_default_and_opted_in_by_flag() {
+        let config = build_config(&parse(["--network-name", "home"]).unwrap()).unwrap();
+        assert_eq!(config.get_flags().enable_kcp_proxy, Some(false));
+
+        let config =
+            build_config(&parse(["--network-name", "home", "--kcp-proxy"]).unwrap()).unwrap();
+        assert_eq!(config.get_flags().enable_kcp_proxy, Some(true));
+    }
+
+    #[test]
+    fn exit_node_reaches_the_config_and_rejects_bad_values() {
+        let config = build_config(&parse(["--network-name", "home"]).unwrap()).unwrap();
+        assert!(config.get_exit_nodes().is_empty());
+
+        let config = build_config(
+            &parse([
+                "--network-name",
+                "home",
+                "--exit-node",
+                "10.126.126.1,fd11::1",
+            ])
+            .unwrap(),
+        )
+        .unwrap();
+        let nodes: Vec<String> = config
+            .get_exit_nodes()
+            .iter()
+            .map(|ip| ip.to_string())
+            .collect();
+        assert_eq!(nodes, ["10.126.126.1", "fd11::1"]);
+
+        let options = parse(["--network-name", "home", "--exit-node", "not-an-ip"]).unwrap();
+        assert!(build_config(&options).is_err());
     }
 
     #[test]
