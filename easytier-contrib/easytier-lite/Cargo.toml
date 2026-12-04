@@ -1,7 +1,7 @@
 [package]
 name = "easytier-lite"
 description = "Minimal EasyTier relay / subnet-gateway node configured entirely on the command line."
-version = "2.7.0"
+version = "0.3.2"
 edition.workspace = true
 rust-version.workspace = true
 license-file = "../../LICENSE"
