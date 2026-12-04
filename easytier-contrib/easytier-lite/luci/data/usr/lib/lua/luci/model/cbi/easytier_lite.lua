@@ -106,16 +106,41 @@ o.default = "0"
 o.rmempty = false
 
 o = s:option(Flag, "kcp_proxy", T("KCP Proxy"),
-	T("KCP-proxy this node's outbound TCP streams (--kcp-proxy). Helps latency and throughput "
-		.. "on lossy UDP paths; off by default, harmless on good links."))
+	T("KCP-proxy this node's outbound TCP streams (--enable-kcp-proxy, same as official "
+		.. "easytier-core). Helps latency and throughput on lossy UDP paths; "
+		.. "off by default, harmless on good links."))
 o.default = "0"
 o.rmempty = false
 
 o = s:option(DynamicList, "exit_nodes", T("Exit Nodes"),
-	T("Route this node's traffic through the given exit node(s) (--exit-node), virtual IPv4/IPv6 "
-		.. "addresses, e.g. 10.126.126.1. Priority follows list order. "
-		.. "Lite nodes never act as exit nodes; they can only use one."))
+	T("Route this node's traffic through the given exit node(s) (--exit-nodes, same as official "
+		.. "easytier-core), virtual IPv4/IPv6 addresses, e.g. 10.126.126.1. Priority follows list "
+		.. "order."))
 o.datatype = "ipaddr"
+
+o = s:option(Flag, "enable_exit_node", T("Enable Exit Node"),
+	T("Allow this node to act as an exit node for other peers (--enable-exit-node). "
+		.. "Off by default, same as official easytier-core."))
+o.default = "0"
+o.rmempty = false
+
+o = s:option(Flag, "relay_all_peer_rpc", T("Relay All Peer RPC"),
+	T("Relay RPC packets for peers outside the relay whitelist (--relay-all-peer-rpc). "
+		.. "Hub duty; off by default."))
+o.default = "0"
+o.rmempty = false
+
+o = s:option(Flag, "latency_first", T("Latency First"),
+	T("Prefer the lowest-latency path over the shortest path (--latency-first). "
+		.. "Only matters when several paths exist."))
+o.default = "0"
+o.rmempty = false
+
+o = s:option(Flag, "private_mode", T("Private Mode"),
+	T("Only admit networks listed by Private Group below, or sharing this node's secret "
+		.. "(--private-mode). The init script keeps this on for existing deployments."))
+o.default = "1"
+o.rmempty = false
 
 o = s:option(DynamicList, "proxy_networks", T("Subnet Proxy"),
 	T("Local subnets exported to the virtual network (-n), e.g. 192.168.1.0/24."))

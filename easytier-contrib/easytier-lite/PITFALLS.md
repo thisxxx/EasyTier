@@ -205,14 +205,19 @@
 - Padavan 内核需带 TUN 支持（`/dev/net/tun` 存在），K2P 常见固件一般都有；
   TUN 起不来先查这个设备节点。
 
-### 23. lite 永远不当出口、不当枢纽（0.3.2 起）
+### 23. 角色开关全部对齐官方参数（0.3.2 起）
 
-- `enable_exit_node` 与 `relay_all_peer_rpc` 在 default_flags 里写死 `false`：
-  lite 节点只做中转成员/子网网关，不做别人的出口，也不做 RPC 中转枢纽。
-- 想把流量交给别人出网，用新增的 `--exit-node <IP,...>`（客户端方向）。
-- `enable_kcp_proxy` 改为默认关，`--kcp-proxy` / LuCI「KCP Proxy」按需开。
-- 这两项在 core 里是散布在路由/网关配置层的分支逻辑，不是独立模块，
-  二进制级剥除需要大改共用 core（pg12/web 同源），收益≈0，故在策略层关死。
+- 保留的功能一律用官方同名参数控制，不写死：`--latency-first`、
+  `--enable-exit-node`、`--exit-nodes`、`--relay-all-peer-rpc`、
+  `--enable-kcp-proxy`、`--private-mode`，默认值与官方一致（全关）。
+- 私组是 lite 自研扩展，官网没有对应物，保留自有参数 `--private-group`。
+- `use_smoltcp` 不作为参数暴露：它是 lite 的编译能力（compact 运行时没有
+  内核转发网关路径），不是策略开关。
+- 注意：compact host 配置曾把 kcp_enabled 写死 false，runtime_flags() 会把
+  enable_kcp_proxy 压回 false——0.3.2 起改为跟随 kcp feature，否则参数是摆设。
+- OpenWrt init 脚本对 private_mode 保持默认开（历史部署兼容），LuCI 同名开关默认勾选。
+- exit_node/relay 逻辑在 core 里是散布的分支代码，二进制级剥除需大改共用 core，
+  收益≈0，故保留代码、仅通过参数控制。
 
 ---
 

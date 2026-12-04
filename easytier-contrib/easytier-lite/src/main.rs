@@ -3,19 +3,19 @@
 //! Everything is configured on the command line: this binary carries no config
 //! file, no config server and no clap. The flag set below is the whole surface.
 //!
-//! The network runs with a fixed policy that suits a small router acting as a
+//! The network runs with a policy that suits a small router acting as a
 //! relay or a subnet gateway:
 //!
-//! * `use_smoltcp` — the userspace stack is preferred for proxied traffic.
 //! * the virtual NIC behaves like official `easytier-core`: it is created by
 //!   default and `--no-tun` disables it.
-//! * `private_mode` — only networks admitted by `--private-group` (or sharing
-//!   this node's secret) may join.
-//! * `latency_first` — pick the lowest-latency path when several exist.
-//! * `--kcp-proxy` opt-in — KCP-encapsulates this node's outbound TCP streams
-//!   for lossy links. Off by default: lite nodes sit behind home routers and
-//!   never act as exit nodes or relay hubs, so `enable_exit_node` and
-//!   `relay_all_peer_rpc` stay disabled entirely.
+//! * routing / role switches use the official `easytier-core` flag names and
+//!   defaults: `--latency-first`, `--enable-exit-node`, `--exit-nodes`,
+//!   `--relay-all-peer-rpc`, `--enable-kcp-proxy`, `--private-mode` — all off
+//!   unless passed. Nothing is hard-pinned.
+//! * `use_smoltcp` is a build capability here (the compact runtime has no
+//!   kernel-forwarding gateway), not a policy switch, so it is not exposed.
+//! * `--private-group` (lite extension) — admit specific networks while
+//!   private mode is on.
 
 use std::{ffi::OsString, net::IpAddr, str::FromStr as _, sync::Arc};
 
@@ -55,13 +55,19 @@ Options:
   -d, --dhcp                   let the network assign a virtual address instead
       --no-tun                  do not create the virtual NIC (relay / subnet
                                proxy only, no kernel routes are installed)
-      --kcp-proxy               KCP-proxy this node's outbound TCP streams
+      --enable-kcp-proxy        KCP-proxy this node's outbound TCP streams
                                (helps on lossy UDP paths; off by default)
-      --exit-node <IP,...>      route this node's traffic through the given
+      --enable-exit-node        allow this node to act as an exit node
+                               (default off, same as official easytier-core)
+      --exit-nodes <IP,...>     route this node's traffic through the given
                                exit node(s), virtual IPv4/IPv6 addresses;
-                               priority follows list order (--exit-node).
-                               NOTE: lite nodes never act as exit nodes, they
-                               can only use one.
+                               priority follows list order (--exit-nodes)
+      --relay-all-peer-rpc      relay RPC packets for peers outside the relay
+                               whitelist (default off, hub duty)
+      --latency-first           prefer the lowest-latency path over the
+                               shortest path (default off)
+      --private-mode            only admit networks listed by --private-group
+                               (or sharing this node's secret)
   -p, --peers <URL,...>        peers to connect to, e.g. tcp://1.2.3.4:11010
   -l, --listeners <URL,...>    listeners, e.g. tcp://0.0.0.0:11010
                                defaults to tcp+udp on 0.0.0.0:11010
@@ -77,8 +83,10 @@ Options:
   -h, --help                   show this help
   -V, --version                show the version
 
-Private mode is always on. A node whose network name and secret are not listed
-by --private-group (and differ from this node's) is rejected.
+Private mode is off by default (same as official easytier-core); the OpenWrt
+init script keeps it on for existing deployments. A node whose network name
+and secret are not listed by --private-group (and differ from this node's) is
+rejected while it is on.
 ";
 
 enum Command {
@@ -98,6 +106,10 @@ struct Options {
     no_listener: bool,
     no_tun: bool,
     kcp_proxy: bool,
+    enable_exit_node: bool,
+    relay_all_peer_rpc: bool,
+    latency_first: bool,
+    private_mode: bool,
     exit_nodes: Vec<String>,
     proxy_networks: Vec<String>,
     private_groups: Vec<String>,
@@ -165,8 +177,12 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
             }
             "--no-listener" => options.no_listener = true,
             "--no-tun" => options.no_tun = true,
-            "--kcp-proxy" => options.kcp_proxy = true,
-            "--exit-node" | "--exit-nodes" => push_list(
+            "--enable-kcp-proxy" | "--kcp-proxy" => options.kcp_proxy = true,
+            "--enable-exit-node" => options.enable_exit_node = true,
+            "--relay-all-peer-rpc" => options.relay_all_peer_rpc = true,
+            "--latency-first" => options.latency_first = true,
+            "--private-mode" => options.private_mode = true,
+            "--exit-nodes" | "--exit-node" => push_list(
                 &mut options.exit_nodes,
                 take_value(&flag, inline, &mut args)?,
             ),
@@ -189,21 +205,6 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
         anyhow::bail!("--network-name is required; try --help");
     }
     Ok(Command::Run(options))
-}
-
-/// The policy this build runs with. Callers can still override any of these
-/// through the environment the node runs in; the values here are the defaults
-/// a bare command line gets.
-fn default_flags() -> FlagsPatch {
-    FlagsPatch {
-        latency_first: Some(true),
-        private_mode: Some(true),
-        use_smoltcp: Some(true),
-        // lite 节点永远不当出口、不当枢纽：写死 false，关死入口。
-        enable_exit_node: Some(false),
-        relay_all_peer_rpc: Some(false),
-        ..Default::default()
-    }
 }
 
 fn parse_peer(raw: &str) -> anyhow::Result<PeerConfig> {
@@ -308,7 +309,14 @@ fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
             .map(|raw| parse_private_group(raw))
             .collect(),
     );
-    config.patch_flags(default_flags());
+    // 角色/路由开关全部对齐官方 easytier-core 参数名与默认值（false），不写死。
+    config.patch_flags(FlagsPatch {
+        latency_first: options.latency_first.then_some(true),
+        enable_exit_node: options.enable_exit_node.then_some(true),
+        relay_all_peer_rpc: options.relay_all_peer_rpc.then_some(true),
+        private_mode: options.private_mode.then_some(true),
+        ..Default::default()
+    });
     // 与官方 easytier-core 一致：默认开 TUN，显式传 --no-tun 才关闭。
     if options.no_tun {
         config.patch_flags(FlagsPatch {
@@ -330,7 +338,7 @@ fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
             .exit_nodes
             .iter()
             .map(|raw| {
-                IpAddr::from_str(raw).with_context(|| format!("invalid --exit-node {raw:?}"))
+                IpAddr::from_str(raw).with_context(|| format!("invalid --exit-nodes {raw:?}"))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         config.set_exit_nodes(nodes);
@@ -488,19 +496,37 @@ mod tests {
     }
 
     #[test]
-    fn default_flags_match_the_router_policy() {
-        let flags = default_flags();
-
-        assert_eq!(flags.private_mode, Some(true));
-        assert_eq!(flags.use_smoltcp, Some(true));
-        assert_eq!(flags.latency_first, Some(true));
-        // lite 节点都在内网里：不当出口、不当枢纽，写死关掉。
+    fn role_flags_follow_official_names_and_defaults() {
+        // 默认全关，与官方 easytier-core 一致；不写死。
+        let config = build_config(&parse(["--network-name", "home"]).unwrap()).unwrap();
+        let flags = config.get_flags();
+        assert_eq!(flags.latency_first, Some(false));
         assert_eq!(flags.enable_exit_node, Some(false));
         assert_eq!(flags.relay_all_peer_rpc, Some(false));
-        assert_eq!(flags.enable_kcp_proxy, None);
+        assert_eq!(flags.private_mode, Some(false));
+        assert_eq!(flags.enable_kcp_proxy, Some(false));
         // 这些交回 core 默认值：TUN 默认开、代理走用户态自动 NAT。
-        assert_eq!(flags.no_tun, None);
-        assert_eq!(flags.proxy_forward_by_system, None);
+        assert_eq!(flags.no_tun, Some(false));
+        assert_eq!(flags.proxy_forward_by_system, Some(false));
+
+        // 官方同名开关逐个生效。
+        let config = build_config(
+            &parse([
+                "--network-name",
+                "home",
+                "--latency-first",
+                "--enable-exit-node",
+                "--relay-all-peer-rpc",
+                "--private-mode",
+            ])
+            .unwrap(),
+        )
+        .unwrap();
+        let flags = config.get_flags();
+        assert_eq!(flags.latency_first, Some(true));
+        assert_eq!(flags.enable_exit_node, Some(true));
+        assert_eq!(flags.relay_all_peer_rpc, Some(true));
+        assert_eq!(flags.private_mode, Some(true));
     }
 
     #[test]
@@ -508,8 +534,10 @@ mod tests {
         let config = build_config(&parse(["--network-name", "home"]).unwrap()).unwrap();
         assert_eq!(config.get_flags().enable_kcp_proxy, Some(false));
 
-        let config =
-            build_config(&parse(["--network-name", "home", "--kcp-proxy"]).unwrap()).unwrap();
+        let config = build_config(
+            &parse(["--network-name", "home", "--enable-kcp-proxy"]).unwrap(),
+        )
+        .unwrap();
         assert_eq!(config.get_flags().enable_kcp_proxy, Some(true));
     }
 
@@ -522,7 +550,7 @@ mod tests {
             &parse([
                 "--network-name",
                 "home",
-                "--exit-node",
+                "--exit-nodes",
                 "10.126.126.1,fd11::1",
             ])
             .unwrap(),
@@ -535,7 +563,7 @@ mod tests {
             .collect();
         assert_eq!(nodes, ["10.126.126.1", "fd11::1"]);
 
-        let options = parse(["--network-name", "home", "--exit-node", "not-an-ip"]).unwrap();
+        let options = parse(["--network-name", "home", "--exit-nodes", "not-an-ip"]).unwrap();
         assert!(build_config(&options).is_err());
     }
 

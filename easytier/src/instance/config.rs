@@ -74,7 +74,9 @@ pub(crate) fn compact_runtime_core_host_config() -> CoreInstanceHostConfig {
     config.proxy_enabled = cfg!(feature = "smoltcp");
     config.vpn_portal_enabled = false;
     config.magic_dns_enabled = false;
-    config.kcp_enabled = false;
+    // KCP 代理是客户端能力，跟编译 feature 走：不写死 false，否则
+    // runtime_flags() 会把 enable_kcp_proxy 压回 false，--kcp-proxy 永远不生效。
+    config.kcp_enabled = cfg!(feature = "kcp");
     config.quic_enabled = false;
     config.udp_broadcast_enabled = false;
     config.upnp_enabled = false;
