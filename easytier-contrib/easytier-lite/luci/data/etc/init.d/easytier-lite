@@ -60,7 +60,7 @@ start_service() {
 		ARGS="$ARGS -l tcp://0.0.0.0:$listen_port,udp://0.0.0.0:$listen_port"
 	fi
 
-	[ "$tun" = "1" ] && ARGS="$ARGS --tun"
+	[ "$tun" = "0" ] && ARGS="$ARGS --no-tun"
 
 	config_list_foreach config proxy_networks append_proxy
 	config_list_foreach config private_groups append_group

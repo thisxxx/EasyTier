@@ -76,10 +76,10 @@ o.default = "0"
 o.rmempty = false
 o:depends("tun", "1")
 
-o = s:option(Flag, "tun", T("Create Virtual NIC"),
-	T("Create the virtual NIC for this node (--tun), so its virtual IP is pingable and reachable. "
-		.. "Needs /dev/net/tun on the device; leave off for relay / subnet-proxy-only duty."))
-o.default = "0"
+o = s:option(Flag, "tun", T("Virtual NIC"),
+	T("Create the virtual NIC (on by default, same as official easytier-core), so its virtual IP is pingable and reachable. "
+		.. "Uncheck only for relay / subnet-proxy-only duty (--no-tun). Needs /dev/net/tun on the device."))
+o.default = "1"
 o.rmempty = false
 
 o = s:option(Value, "ipv4", T("Virtual IPv4"),
