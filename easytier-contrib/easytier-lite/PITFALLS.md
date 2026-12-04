@@ -205,6 +205,15 @@
 - Padavan 内核需带 TUN 支持（`/dev/net/tun` 存在），K2P 常见固件一般都有；
   TUN 起不来先查这个设备节点。
 
+### 23. lite 永远不当出口、不当枢纽（0.3.2 起）
+
+- `enable_exit_node` 与 `relay_all_peer_rpc` 在 default_flags 里写死 `false`：
+  lite 节点只做中转成员/子网网关，不做别人的出口，也不做 RPC 中转枢纽。
+- 想把流量交给别人出网，用新增的 `--exit-node <IP,...>`（客户端方向）。
+- `enable_kcp_proxy` 改为默认关，`--kcp-proxy` / LuCI「KCP Proxy」按需开。
+- 这两项在 core 里是散布在路由/网关配置层的分支逻辑，不是独立模块，
+  二进制级剥除需要大改共用 core（pg12/web 同源），收益≈0，故在策略层关死。
+
 ---
 
 ## 附：体积演进参考（mipsel zip）

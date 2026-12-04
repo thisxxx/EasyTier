@@ -105,6 +105,18 @@ o = s:option(Flag, "no_listener", T("Do Not Listen"),
 o.default = "0"
 o.rmempty = false
 
+o = s:option(Flag, "kcp_proxy", T("KCP Proxy"),
+	T("KCP-proxy this node's outbound TCP streams (--kcp-proxy). Helps latency and throughput "
+		.. "on lossy UDP paths; off by default, harmless on good links."))
+o.default = "0"
+o.rmempty = false
+
+o = s:option(DynamicList, "exit_nodes", T("Exit Nodes"),
+	T("Route this node's traffic through the given exit node(s) (--exit-node), virtual IPv4/IPv6 "
+		.. "addresses, e.g. 10.126.126.1. Priority follows list order. "
+		.. "Lite nodes never act as exit nodes; they can only use one."))
+o.datatype = "ipaddr"
+
 o = s:option(DynamicList, "proxy_networks", T("Subnet Proxy"),
 	T("Local subnets exported to the virtual network (-n), e.g. 192.168.1.0/24."))
 

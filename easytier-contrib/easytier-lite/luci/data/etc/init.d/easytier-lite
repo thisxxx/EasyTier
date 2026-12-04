@@ -19,13 +19,17 @@ append_group() {
 	ARGS="$ARGS --private-group $1"
 }
 
+append_exit_node() {
+	ARGS="$ARGS --exit-node $1"
+}
+
 start_service() {
 	local enabled
 	config_load "$NAME"
 	config_get_bool enabled config enabled 0
 	[ "$enabled" = "1" ] || return 0
 
-	local network_name network_secret hostname ipv4 dhcp listen_port no_listener tun log_level
+	local network_name network_secret hostname ipv4 dhcp listen_port no_listener tun kcp log_level
 	config_get network_name config network_name ""
 	config_get network_secret config network_secret ""
 	config_get hostname config hostname ""
@@ -34,6 +38,7 @@ start_service() {
 	config_get listen_port config listen_port "11010"
 	config_get_bool no_listener config no_listener 0
 	config_get_bool tun config tun 0
+	config_get_bool kcp config kcp_proxy 0
 	config_get log_level config log_level "info"
 
 	[ -n "$network_name" ] || {
@@ -61,6 +66,9 @@ start_service() {
 	fi
 
 	[ "$tun" = "0" ] && ARGS="$ARGS --no-tun"
+	[ "$kcp" = "1" ] && ARGS="$ARGS --kcp-proxy"
+
+	config_list_foreach config exit_nodes append_exit_node
 
 	config_list_foreach config proxy_networks append_proxy
 	config_list_foreach config private_groups append_group
