@@ -39,6 +39,10 @@
   症状依然是「对端看到虚拟 IP 上线但 ping 不通」。
 - 0.2.7 修复：新增 `--tun` 参数，默认仍关（纯中继/子网代理部署零变化），
   传 `--tun` 才设 `no_tun=false`。
+- 0.2.9 对齐官方行为：**TUN 默认开**，`--tun` 参数移除，改用官方的 `--no-tun` 关闭；
+  同时 `default_flags()` 摘掉 `proxy_forward_by_system`（交回 core 默认 false，
+  子网代理走用户态自动 NAT，不再需要手工处理回程路由）。
+  注意：旧部署若显式存了 `tun=0`（LuCI）升级后仍保持关；`--tun` 参数不再被识别。
 - 教训：**feature 只决定代码编不编，FlagsPatch 运行时开关是另一层**，两层都要查。
 
 ### 6. 打洞三件套：`dns-resolver` + `tcp-hole-punch` + 默认监听
@@ -199,7 +203,7 @@
 - ipk 里的 procd 服务、LuCI 页面是 OpenWrt 体系的东西，Padavan 上无效。
 - Padavan 只取纯二进制（musl 静态，解压即用），手动按原参数启动。
 - Padavan 内核需带 TUN 支持（`/dev/net/tun` 存在），K2P 常见固件一般都有；
-  `--tun` 起不来先查这个设备节点。
+  TUN 起不来先查这个设备节点。
 
 ---
 
@@ -213,6 +217,7 @@
 | 0.2.5 | 1,902,086 | +dns-resolver +tcp-hole-punch（+187 KB，几乎全是 hickory DNS） |
 | 0.2.6 | 2,028,090 | +tun（rust-tun + netlink-sys，+126 KB） |
 | 0.2.7 | 2,028,363 | +`--tun` 参数（+273 B，纯开关） |
+| 0.2.9 | 待测 | −`--tun`/`--no-tun` 重构（对齐官方默认开 TUN）、−proxy_forward_by_system 策略 |
 
 对 128 MB Flash 的 K2P 无压力；`opt-level="z"` 全局压缩 + 热路径单独 O3 的组合
 是体积与性能的平衡点。

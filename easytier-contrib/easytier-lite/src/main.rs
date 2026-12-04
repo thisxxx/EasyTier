@@ -6,13 +6,13 @@
 //! The network runs with a fixed policy that suits a small router acting as a
 //! relay or a subnet gateway:
 //!
-//! * `no_tun` + `use_smoltcp` — no virtual NIC by default; the subnet proxy
-//!   runs on the userspace stack, so no kernel forwarding rules are needed.
-//!   Pass `--tun` to create the virtual NIC (needs /dev/net/tun).
+//! * `use_smoltcp` — the userspace stack is preferred for proxied traffic.
+//! * the virtual NIC behaves like official `easytier-core`: it is created by
+//!   default and `--no-tun` disables it.
 //! * `private_mode` — only networks admitted by `--private-group` (or sharing
 //!   this node's secret) may join.
 //! * `enable_exit_node`, `enable_kcp_proxy`, `latency_first`,
-//!   `proxy_forward_by_system`, `relay_all_peer_rpc` — see `default_flags`.
+//!   `relay_all_peer_rpc` — see `default_flags`.
 
 use std::{ffi::OsString, str::FromStr as _, sync::Arc};
 
@@ -86,7 +86,7 @@ struct Options {
     peers: Vec<String>,
     listeners: Vec<String>,
     no_listener: bool,
-    tun: bool,
+    no_tun: bool,
     proxy_networks: Vec<String>,
     private_groups: Vec<String>,
     console_log_level: Option<String>,
@@ -152,7 +152,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
                 push_list(&mut options.listeners, take_value(&flag, inline, &mut args)?)
             }
             "--no-listener" => options.no_listener = true,
-            "--tun" => options.tun = true,
+            "--no-tun" => options.no_tun = true,
             "-n" | "--proxy-networks" => push_list(
                 &mut options.proxy_networks,
                 take_value(&flag, inline, &mut args)?,
@@ -177,14 +177,12 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
 /// The policy this build runs with. Callers can still override any of these
 /// through the environment the node runs in; the values here are the defaults
 /// a bare command line gets.
-fn default_flags(tun: bool) -> FlagsPatch {
+fn default_flags() -> FlagsPatch {
     FlagsPatch {
         enable_exit_node: Some(true),
         enable_kcp_proxy: Some(true),
         latency_first: Some(true),
-        no_tun: Some(!tun),
         private_mode: Some(true),
-        proxy_forward_by_system: Some(true),
         relay_all_peer_rpc: Some(true),
         use_smoltcp: Some(true),
         ..Default::default()
@@ -293,7 +291,14 @@ fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
             .map(|raw| parse_private_group(raw))
             .collect(),
     );
-    config.patch_flags(default_flags(options.tun));
+    config.patch_flags(default_flags());
+    // 与官方 easytier-core 一致：默认开 TUN，显式传 --no-tun 才关闭。
+    if options.no_tun {
+        config.patch_flags(FlagsPatch {
+            no_tun: Some(true),
+            ..Default::default()
+        });
+    }
 
     Ok(config)
 }
@@ -448,26 +453,25 @@ mod tests {
 
     #[test]
     fn default_flags_match_the_router_policy() {
-        let flags = default_flags(false);
+        let flags = default_flags();
 
-        assert_eq!(flags.no_tun, Some(true));
         assert_eq!(flags.private_mode, Some(true));
         assert_eq!(flags.use_smoltcp, Some(true));
         assert_eq!(flags.enable_kcp_proxy, Some(true));
         assert_eq!(flags.enable_exit_node, Some(true));
         assert_eq!(flags.latency_first, Some(true));
-        assert_eq!(flags.proxy_forward_by_system, Some(true));
         assert_eq!(flags.relay_all_peer_rpc, Some(true));
+        // 这些交回 core 默认值：TUN 默认开、代理走用户态自动 NAT。
+        assert_eq!(flags.no_tun, None);
+        assert_eq!(flags.proxy_forward_by_system, None);
     }
 
     #[test]
-    fn tun_flag_opens_the_virtual_nic() {
-        assert_eq!(default_flags(true).no_tun, Some(false));
-
-        let config = build_config(&parse(["--network-name", "home", "--tun"]).unwrap()).unwrap();
+    fn tun_is_on_by_default_and_no_tun_flag_disables_it() {
+        let config = build_config(&parse(["--network-name", "home"]).unwrap()).unwrap();
         assert_eq!(config.get_flags().no_tun, Some(false));
 
-        let config = build_config(&parse(["--network-name", "home"]).unwrap()).unwrap();
+        let config = build_config(&parse(["--network-name", "home", "--no-tun"]).unwrap()).unwrap();
         assert_eq!(config.get_flags().no_tun, Some(true));
     }
 }
