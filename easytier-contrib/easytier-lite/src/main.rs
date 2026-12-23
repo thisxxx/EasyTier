@@ -1,7 +1,10 @@
 //! A minimal EasyTier node for relay / subnet-gateway duty.
 //!
-//! Everything is configured on the command line: this binary carries no config
-//! file, no config server and no clap. The flag set below is the whole surface.
+//! Everything is configured on the command line or through an optional plain
+//! TOML config file; there is no config server and no clap. Command-line flags
+//! override the matching fields from the file, and parts of the file that this
+//! build does not compile (wireguard, quic, socks5, ...) are ignored by the
+//! compact runtime instead of being rejected.
 //!
 //! The network runs with a policy that suits a small router acting as a
 //! relay or a subnet gateway:
@@ -43,9 +46,15 @@ easytier-lite — minimal EasyTier relay / subnet-gateway node
 
 Usage:
   easytier-lite --network-name <NAME> [OPTIONS]
+  easytier-lite --config-file <PATH> [OPTIONS]
 
-Required:
+Required (unless supplied by --config-file):
   --network-name <NAME>        network name this node joins
+
+Config:
+  -c, --config-file <PATH>     official easytier-core TOML config file;
+                               command-line options override same-name fields;
+                               features not compiled into lite are ignored
 
 Options:
   --network-secret <SECRET>    network secret; omit for a secret-less network
@@ -96,6 +105,7 @@ enum Command {
 
 #[derive(Default)]
 struct Options {
+    config_file: Option<String>,
     network_name: Option<String>,
     network_secret: Option<String>,
     hostname: Option<String>,
@@ -162,6 +172,9 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
         };
 
         match flag.as_str() {
+            "-c" | "--config-file" => {
+                options.config_file = Some(take_value(&flag, inline, &mut args)?)
+            }
             "--network-name" => {
                 options.network_name = Some(take_value(&flag, inline, &mut args)?)
             }
@@ -201,8 +214,8 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
         }
     }
 
-    if options.network_name.is_none() {
-        anyhow::bail!("--network-name is required; try --help");
+    if options.network_name.is_none() && options.config_file.is_none() {
+        anyhow::bail!("--network-name or --config-file is required; try --help");
     }
     Ok(Command::Run(options))
 }
@@ -244,17 +257,41 @@ fn parse_private_group(raw: &str) -> PrivateGroupConfig {
     }
 }
 
-fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
-    let network_name = options
-        .network_name
-        .clone()
-        .context("--network-name is required")?;
-    let config = TomlConfigLoader::default();
+fn load_config_file(path: &str) -> anyhow::Result<TomlConfigLoader> {
+    let contents = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read config file {path:?}"))?;
+    TomlConfigLoader::new_from_str_with_source(path, &contents)
+        .with_context(|| format!("failed to parse config file {path:?}"))
+}
 
-    config.set_network_identity(NetworkIdentity::new(
-        network_name,
-        options.network_secret.clone().unwrap_or_default(),
-    ));
+fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
+    let config = match options.config_file.as_deref() {
+        Some(path) => load_config_file(path)?,
+        None => TomlConfigLoader::default(),
+    };
+
+    // 配置文件的 network_identity 作为底子，命令行显式传入的 name/secret 覆盖对应字段。
+    let parsed_identity = config.get_network_identity();
+    if parsed_identity.network_name.is_empty() {
+        let network_name = options
+            .network_name
+            .clone()
+            .context("--network-name is required when the config file has no network_identity.network_name")?;
+        config.set_network_identity(NetworkIdentity::new(
+            network_name,
+            options.network_secret.clone().unwrap_or_default(),
+        ));
+    } else if options.network_name.is_some() || options.network_secret.is_some() {
+        let mut identity = parsed_identity;
+        if let Some(name) = options.network_name.as_deref() {
+            identity.network_name = name.to_owned();
+        }
+        if let Some(secret) = options.network_secret.as_deref() {
+            identity.network_secret = Some(secret.to_owned());
+        }
+        identity.network_secret_digest = None;
+        config.set_network_identity(identity);
+    }
 
     // Same contract as `easytier-core --hostname`: the value goes in verbatim and
     // the core normalises it on read (strips control chars, keeps 32 chars, and
@@ -267,25 +304,25 @@ fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
         let ipv4 =
             Ipv4Inet::from_str(ipv4).with_context(|| format!("invalid --ipv4 {ipv4:?}"))?;
         config.set_ipv4(Some(ipv4));
+        config.set_dhcp(false);
     } else if options.dhcp {
         config.set_dhcp(true);
+        config.set_ipv4(None);
     }
 
-    let peers = options
-        .peers
-        .iter()
-        .map(|peer| parse_peer(peer))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    config.set_peers(peers);
+    // 列表类参数：命令行给出时整组覆盖文件，否则保留配置文件里的值。
+    if !options.peers.is_empty() {
+        let peers = options
+            .peers
+            .iter()
+            .map(|peer| parse_peer(peer))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        config.set_peers(peers);
+    }
 
     if options.no_listener {
         config.set_listeners(Vec::new());
-    } else if options.listeners.is_empty() {
-        config.set_listeners(vec![
-            url::Url::parse("tcp://0.0.0.0:11010").expect("static url"),
-            url::Url::parse("udp://0.0.0.0:11010").expect("static url"),
-        ]);
-    } else {
+    } else if !options.listeners.is_empty() {
         let listeners = options
             .listeners
             .iter()
@@ -295,21 +332,32 @@ fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         config.set_listeners(listeners);
+    } else if config.get_listeners().is_none() {
+        config.set_listeners(vec![
+            url::Url::parse("tcp://0.0.0.0:11010").expect("static url"),
+            url::Url::parse("udp://0.0.0.0:11010").expect("static url"),
+        ]);
     }
 
-    for raw in &options.proxy_networks {
-        let (real, mapped) = parse_proxy_network(raw)?;
-        config.add_proxy_cidr(real, mapped)?;
+    if !options.proxy_networks.is_empty() {
+        config.clear_proxy_cidrs();
+        for raw in &options.proxy_networks {
+            let (real, mapped) = parse_proxy_network(raw)?;
+            config.add_proxy_cidr(real, mapped)?;
+        }
     }
 
-    config.set_private_groups(
-        options
-            .private_groups
-            .iter()
-            .map(|raw| parse_private_group(raw))
-            .collect(),
-    );
+    if !options.private_groups.is_empty() {
+        config.set_private_groups(
+            options
+                .private_groups
+                .iter()
+                .map(|raw| parse_private_group(raw))
+                .collect(),
+        );
+    }
     // 角色/路由开关全部对齐官方 easytier-core 参数名与默认值（false），不写死。
+    // 命令行只覆盖显式给出的开关，配置文件里单独打开的开关保留。
     config.patch_flags(FlagsPatch {
         latency_first: options.latency_first.then_some(true),
         enable_exit_node: options.enable_exit_node.then_some(true),
@@ -392,16 +440,29 @@ async fn main() -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    fn parse(args: impl IntoIterator<Item = &'static str>) -> anyhow::Result<Options> {
+    fn parse<I, S>(args: I) -> anyhow::Result<Options>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
         let args = args
             .into_iter()
-            .map(OsString::from)
+            .map(|arg| OsString::from(arg.as_ref()))
             .collect::<Vec<_>>()
             .into_iter();
         match parse_args(args)? {
             Command::Run(options) => Ok(options),
             Command::Exit => panic!("expected a run command"),
         }
+    }
+
+    fn write_temp_config(tag: &str, body: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "easytier-lite-{}-{tag}.toml",
+            std::process::id()
+        ));
+        std::fs::write(&path, body).unwrap();
+        path
     }
 
     #[test]
@@ -445,7 +506,189 @@ mod tests {
 
     #[test]
     fn rejects_unknown_arguments() {
-        assert!(parse(["--network-name", "home", "--config-file", "x.toml"]).is_err());
+        assert!(parse(["--network-name", "home", "--bogus-flag", "x.toml"]).is_err());
+    }
+
+    #[test]
+    fn config_file_supplies_official_toml_fields() {
+        let path = write_temp_config(
+            "fields",
+            r#"
+hostname = "router"
+ipv4 = "10.126.126.9/24"
+# wg 未编译进 lite：配置解析接受，compact 运行时随后忽略该监听协议。
+listeners = ["tcp://0.0.0.0:11010", "wg://0.0.0.0:11011"]
+exit_nodes = ["10.126.126.1"]
+
+[network_identity]
+network_name = "home"
+network_secret = "s3cret"
+
+[[peer]]
+uri = "tcp://1.2.3.4:11010"
+
+[[proxy_network]]
+cidr = "192.168.1.0/24"
+
+[[private_group]]
+network_name = "office"
+network_secret = "officepass"
+
+[flags]
+latency_first = true
+private_mode = true
+no_tun = true
+enable_kcp_proxy = true
+
+[vpn_portal_config]
+enabled = true
+wireguard_listen = "0.0.0.0:11011"
+"#,
+        );
+
+        let path_str = path.to_string_lossy().into_owned();
+        let options = parse(["--config-file", path_str.as_str()]).unwrap();
+        let config = build_config(&options).unwrap();
+
+        assert_eq!(config.get_network_identity().network_name, "home");
+        assert_eq!(
+            config.get_network_identity().network_secret.as_deref(),
+            Some("s3cret")
+        );
+        assert_eq!(config.get_hostname(), "router");
+        assert_eq!(config.get_ipv4().unwrap().to_string(), "10.126.126.9/24");
+        assert_eq!(config.get_peers().len(), 1);
+        assert_eq!(config.get_peers()[0].uri.as_str(), "tcp://1.2.3.4:11010");
+        assert_eq!(config.get_listeners().unwrap().len(), 2);
+        assert_eq!(config.get_proxy_cidrs().len(), 1);
+        assert_eq!(
+            config.get_proxy_cidrs()[0].cidr.to_string(),
+            "192.168.1.0/24"
+        );
+        assert_eq!(config.get_private_groups().len(), 1);
+        assert_eq!(config.get_private_groups()[0].network_name, "office");
+        assert_eq!(
+            config.get_exit_nodes(),
+            vec![IpAddr::from_str("10.126.126.1").unwrap()]
+        );
+        let flags = config.get_flags();
+        assert_eq!(flags.latency_first, Some(true));
+        assert_eq!(flags.private_mode, Some(true));
+        assert_eq!(flags.no_tun, Some(true));
+        assert_eq!(flags.enable_kcp_proxy, Some(true));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn command_line_overrides_config_file_and_keeps_file_only_fields() {
+        let path = write_temp_config(
+            "override",
+            r#"
+hostname = "file-host"
+ipv4 = "10.126.126.9/24"
+listeners = ["tcp://0.0.0.0:11010"]
+exit_nodes = ["10.126.126.1"]
+
+[network_identity]
+network_name = "file-net"
+network_secret = "file-secret"
+
+[[peer]]
+uri = "tcp://1.2.3.4:11010"
+
+[[proxy_network]]
+cidr = "192.168.1.0/24"
+
+[[private_group]]
+network_name = "file-group"
+
+[flags]
+latency_first = false
+enable_exit_node = false
+private_mode = true
+"#,
+        );
+        let path_str = path.to_string_lossy().into_owned();
+
+        let options = parse([
+            "--config-file",
+            path_str.as_str(),
+            "--network-name",
+            "cli-net",
+            "--network-secret",
+            "cli-secret",
+            "--hostname",
+            "cli-host",
+            "--ipv4",
+            "10.126.126.10/24",
+            "--peers",
+            "tcp://5.6.7.8:11010",
+            "--listeners",
+            "udp://0.0.0.0:12000",
+            "--proxy-networks",
+            "192.168.5.0/24",
+            "--private-group",
+            "cli-group#cli-pass",
+            "--exit-nodes",
+            "10.126.126.2",
+            "--latency-first",
+            "--enable-exit-node",
+            "--enable-kcp-proxy",
+        ])
+        .unwrap();
+        let config = build_config(&options).unwrap();
+
+        assert_eq!(config.get_network_identity().network_name, "cli-net");
+        assert_eq!(
+            config.get_network_identity().network_secret.as_deref(),
+            Some("cli-secret")
+        );
+        assert_eq!(config.get_hostname(), "cli-host");
+        assert_eq!(config.get_ipv4().unwrap().to_string(), "10.126.126.10/24");
+        assert_eq!(config.get_peers().len(), 1);
+        assert_eq!(config.get_peers()[0].uri.as_str(), "tcp://5.6.7.8:11010");
+        assert_eq!(
+            config
+                .get_listeners()
+                .unwrap()
+                .iter()
+                .map(|url| url.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            ["udp://0.0.0.0:12000"]
+        );
+        assert_eq!(
+            config
+                .get_proxy_cidrs()
+                .iter()
+                .map(|network| network.cidr.to_string())
+                .collect::<Vec<_>>(),
+            ["192.168.5.0/24"]
+        );
+        assert_eq!(config.get_private_groups().len(), 1);
+        assert_eq!(config.get_private_groups()[0].network_name, "cli-group");
+        assert_eq!(
+            config.get_exit_nodes(),
+            vec![IpAddr::from_str("10.126.126.2").unwrap()]
+        );
+        let flags = config.get_flags();
+        assert_eq!(flags.latency_first, Some(true));
+        assert_eq!(flags.enable_exit_node, Some(true));
+        assert_eq!(flags.enable_kcp_proxy, Some(true));
+        // 命令行没提的开关，保留配置文件里的值。
+        assert_eq!(flags.private_mode, Some(true));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn config_file_without_network_name_is_rejected() {
+        let path = write_temp_config("no-name", "hostname = \"router\"\n");
+        let path_str = path.to_string_lossy().into_owned();
+        let options = parse(["--config-file", path_str.as_str()]).unwrap();
+        assert!(build_config(&options).is_err());
+
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

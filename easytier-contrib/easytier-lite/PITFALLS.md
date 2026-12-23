@@ -219,6 +219,19 @@
 - exit_node/relay 逻辑在 core 里是散布的分支代码，二进制级剥除需大改共用 core，
   收益≈0，故保留代码、仅通过参数控制。
 
+### 24. 支持官方 TOML 配置文件（0.3.3 起）
+
+- 新增 `-c/--config-file <PATH>`，可直接读官方 easytier-core 的 TOML 配置；
+  命令行显式传入的字段覆盖配置文件里的同名值，列表类参数按整组覆盖。
+- 支持 lite 已编译的功能：network_identity、hostname、ipv4/dhcp、peer、
+  listeners、proxy_network、private_group、exit_nodes、flags（latency_first、
+  enable_exit_node、relay_all_peer_rpc、private_mode、enable_kcp_proxy、no_tun 等）。
+- 未编译的功能（wireguard/vpn_portal、quic、socks5、magic-dns、upnp 等）由
+  compact 运行时的 `ignore_unsupported_config` 自动忽略；配置文件里存在这些
+  段或 `wg://` 监听/对端不会报错，也不会生效。
+- 未指定 `--config-file` 时行为与之前完全一致；无配置文件的 CLI 用法仍要求
+  `--network-name`。
+
 ---
 
 ## 附：体积演进参考（mipsel zip）
