@@ -46,15 +46,21 @@ easytier-lite — minimal EasyTier relay / subnet-gateway node
 
 Usage:
   easytier-lite --network-name <NAME> [OPTIONS]
-  easytier-lite --config-file <PATH> [OPTIONS]
+  easytier-lite --config-file <PATH>[,...] [OPTIONS]
 
 Required (unless supplied by --config-file):
   --network-name <NAME>        network name this node joins
 
 Config:
   -c, --config-file <PATH>     official easytier-core TOML config file;
-                               command-line options override same-name fields;
-                               features not compiled into lite are ignored
+                               repeatable, comma-separated, or several paths
+                               after one -c (same as easytier-core); each file
+                               runs as its own network instance concurrently;
+                               with one file, command-line options override
+                               same-name fields; with several files they apply
+                               only to the file whose network_name matches
+                               --network-name; features not compiled into lite
+                               are ignored
 
 Options:
   --network-secret <SECRET>    network secret; omit for a secret-less network
@@ -96,6 +102,10 @@ Private mode is off by default (same as official easytier-core); the OpenWrt
 init script keeps it on for existing deployments. A node whose network name
 and secret are not listed by --private-group (and differ from this node's) is
 rejected while it is on.
+
+With several --config-file files, each file should define its own listeners,
+virtual IPv4/DHCP address, hostname and peers; the default tcp/udp 11010
+listener is only filled in for single-network runs.
 ";
 
 enum Command {
@@ -105,7 +115,7 @@ enum Command {
 
 #[derive(Default)]
 struct Options {
-    config_file: Option<String>,
+    config_files: Vec<String>,
     network_name: Option<String>,
     network_secret: Option<String>,
     hostname: Option<String>,
@@ -150,7 +160,8 @@ fn push_list(target: &mut Vec<String>, raw: String) {
     }
 }
 
-fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Command> {
+fn parse_args(args: impl Iterator<Item = OsString>) -> anyhow::Result<Command> {
+    let mut args = args.peekable();
     let mut options = Options::default();
 
     while let Some(arg) = args.next() {
@@ -173,7 +184,29 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
 
         match flag.as_str() {
             "-c" | "--config-file" => {
-                options.config_file = Some(take_value(&flag, inline, &mut args)?)
+                push_list(
+                    &mut options.config_files,
+                    take_value(&flag, inline, &mut args)?,
+                );
+                // 与官方 `num_args = 1..` 一致：`-c a.toml b.toml` 也支持。
+                loop {
+                    let is_option = match args.peek() {
+                        Some(next) => next
+                            .to_str()
+                            .context("arguments must be valid UTF-8")?
+                            .starts_with('-'),
+                        None => break,
+                    };
+                    if is_option {
+                        break;
+                    }
+                    let value = args
+                        .next()
+                        .expect("peeked argument")
+                        .into_string()
+                        .map_err(|_| anyhow::anyhow!("arguments must be valid UTF-8"))?;
+                    push_list(&mut options.config_files, value);
+                }
             }
             "--network-name" => {
                 options.network_name = Some(take_value(&flag, inline, &mut args)?)
@@ -214,7 +247,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Comman
         }
     }
 
-    if options.network_name.is_none() && options.config_file.is_none() {
+    if options.network_name.is_none() && options.config_files.is_empty() {
         anyhow::bail!("--network-name or --config-file is required; try --help");
     }
     Ok(Command::Run(options))
@@ -264,12 +297,13 @@ fn load_config_file(path: &str) -> anyhow::Result<TomlConfigLoader> {
         .with_context(|| format!("failed to parse config file {path:?}"))
 }
 
-fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
-    let config = match options.config_file.as_deref() {
-        Some(path) => load_config_file(path)?,
-        None => TomlConfigLoader::default(),
-    };
-
+/// 作用于单份配置的网络级字段：network identity、hostname、地址、peer、监听、
+/// 导出网段、出口节点。
+fn apply_network_overrides(
+    config: &TomlConfigLoader,
+    options: &Options,
+    default_listeners: bool,
+) -> anyhow::Result<()> {
     // 配置文件的 network_identity 作为底子，命令行显式传入的 name/secret 覆盖对应字段。
     let parsed_identity = config.get_network_identity();
     if parsed_identity.network_name.is_empty() {
@@ -332,7 +366,7 @@ fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         config.set_listeners(listeners);
-    } else if config.get_listeners().is_none() {
+    } else if default_listeners && config.get_listeners().is_none() {
         config.set_listeners(vec![
             url::Url::parse("tcp://0.0.0.0:11010").expect("static url"),
             url::Url::parse("udp://0.0.0.0:11010").expect("static url"),
@@ -347,6 +381,23 @@ fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
         }
     }
 
+    // 客户端出口节点：把自己流量交给别的节点出网（lite 不做出口，只用出口）。
+    if !options.exit_nodes.is_empty() {
+        let nodes = options
+            .exit_nodes
+            .iter()
+            .map(|raw| {
+                IpAddr::from_str(raw).with_context(|| format!("invalid --exit-nodes {raw:?}"))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        config.set_exit_nodes(nodes);
+    }
+
+    Ok(())
+}
+
+/// 作用于所有实例的节点级策略：角色/路由开关与私组白名单。
+fn apply_global_overrides(config: &TomlConfigLoader, options: &Options) {
     if !options.private_groups.is_empty() {
         config.set_private_groups(
             options
@@ -379,20 +430,82 @@ fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
             ..Default::default()
         });
     }
+}
 
-    // 客户端出口节点：把自己流量交给别的节点出网（lite 不做出口，只用出口）。
-    if !options.exit_nodes.is_empty() {
-        let nodes = options
-            .exit_nodes
-            .iter()
-            .map(|raw| {
-                IpAddr::from_str(raw).with_context(|| format!("invalid --exit-nodes {raw:?}"))
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        config.set_exit_nodes(nodes);
+/// 多份配置时，哪些命令行选项属于“必须指定 --network-name 才能落到某一实例”的。
+fn has_network_scoped_options(options: &Options) -> bool {
+    options.network_secret.is_some()
+        || options.hostname.is_some()
+        || options.ipv4.is_some()
+        || options.dhcp
+        || !options.peers.is_empty()
+        || !options.listeners.is_empty()
+        || options.no_listener
+        || !options.proxy_networks.is_empty()
+        || !options.exit_nodes.is_empty()
+}
+
+fn build_configs(options: &Options) -> anyhow::Result<Vec<TomlConfigLoader>> {
+    if options.config_files.is_empty() {
+        let config = TomlConfigLoader::default();
+        apply_network_overrides(&config, options, true)?;
+        apply_global_overrides(&config, options);
+        return Ok(vec![config]);
     }
 
-    Ok(config)
+    let multiple = options.config_files.len() > 1;
+    let mut loaded = Vec::with_capacity(options.config_files.len());
+    for path in &options.config_files {
+        loaded.push((path.clone(), load_config_file(path)?));
+    }
+
+    if multiple {
+        if let Some(name) = options.network_name.as_deref() {
+            let matches = loaded
+                .iter()
+                .any(|(_, config)| config.get_network_identity().network_name == name);
+            anyhow::ensure!(
+                matches,
+                "--network-name {name:?} does not match any of the given --config-file files"
+            );
+        } else if has_network_scoped_options(options) {
+            anyhow::bail!(
+                "--network-name is required to select which config file the command-line network options apply to when several --config-file files are given"
+            );
+        }
+    }
+
+    let mut configs = Vec::with_capacity(loaded.len());
+    for (path, config) in loaded {
+        let matched = multiple
+            && options
+                .network_name
+                .as_deref()
+                .is_some_and(|name| config.get_network_identity().network_name == name);
+        if !multiple || matched {
+            apply_network_overrides(&config, options, !multiple)?;
+        }
+        apply_global_overrides(&config, options);
+
+        if config.get_network_identity().network_name.is_empty() {
+            if multiple {
+                anyhow::bail!("config file {path:?} has no network_identity.network_name");
+            }
+            anyhow::bail!(
+                "--network-name is required when the config file has no network_identity.network_name"
+            );
+        }
+        configs.push(config);
+    }
+    Ok(configs)
+}
+
+/// 单网络构建（测试与单配置路径使用）。
+#[cfg(test)]
+fn build_config(options: &Options) -> anyhow::Result<TomlConfigLoader> {
+    let mut configs = build_configs(options)?;
+    anyhow::ensure!(configs.len() == 1, "expected exactly one config");
+    Ok(configs.remove(0))
 }
 
 #[tokio::main(worker_threads = 2)]
@@ -403,19 +516,21 @@ async fn main() -> anyhow::Result<()> {
 
     log::init_console_with_level(options.console_log_level.as_deref().unwrap_or("info"))?;
 
-    let config = build_config(&options)?;
+    let configs = build_configs(&options)?;
     let manager = Arc::new(native_compact_instance_manager_with_runtime(
         tokio::runtime::Handle::current(),
     ));
-    let instance_id =
-        manager.run_network_instance(config, ConfigFileControl::STATIC_CONFIG)?;
+    let mut instance_ids = Vec::with_capacity(configs.len());
+    for config in configs {
+        instance_ids.push(manager.run_network_instance(config, ConfigFileControl::STATIC_CONFIG)?);
+    }
     let _rpc_server =
         ReadOnlyApiRpcServer::new(Some(RPC_PORTAL.to_owned()), None, manager.clone())?
             .serve()
             .await?;
 
     eprintln!(
-        "easytier-lite started: instance={instance_id:?}, proxies={:?}, rpc={RPC_PORTAL}",
+        "easytier-lite started: instances={instance_ids:?}, proxies={:?}, rpc={RPC_PORTAL}",
         options.proxy_networks
     );
 
@@ -817,5 +932,180 @@ private_mode = true
 
         let config = build_config(&parse(["--network-name", "home", "--no-tun"]).unwrap()).unwrap();
         assert_eq!(config.get_flags().no_tun, Some(true));
+    }
+
+    #[test]
+    fn config_file_flag_accepts_multiple_paths_and_repeated_flags() {
+        let repeated = parse(["-c", "a.toml", "-c", "b.toml"]).unwrap();
+        assert_eq!(repeated.config_files, ["a.toml", "b.toml"]);
+
+        let spaced = parse(["-c", "a.toml", "b.toml"]).unwrap();
+        assert_eq!(spaced.config_files, ["a.toml", "b.toml"]);
+
+        let comma = parse(["--config-file=a.toml,b.toml"]).unwrap();
+        assert_eq!(comma.config_files, ["a.toml", "b.toml"]);
+
+        let with_flag = parse(["-c", "a.toml", "b.toml", "--no-tun"]).unwrap();
+        assert_eq!(with_flag.config_files, ["a.toml", "b.toml"]);
+        assert!(with_flag.no_tun);
+    }
+
+    const MULTI_HOME: &str = r#"
+hostname = "file-home"
+ipv4 = "10.126.126.1/24"
+listeners = ["tcp://0.0.0.0:11010"]
+
+[network_identity]
+network_name = "home"
+network_secret = "home-secret"
+"#;
+
+    const MULTI_OFFICE: &str = r#"
+hostname = "file-office"
+ipv4 = "10.126.127.1/24"
+listeners = ["tcp://0.0.0.0:11011"]
+
+[network_identity]
+network_name = "office"
+network_secret = "office-secret"
+"#;
+
+    #[test]
+    fn multiple_config_files_build_one_instance_each() {
+        let a = write_temp_config("multi-a", MULTI_HOME);
+        let b = write_temp_config("multi-b", MULTI_OFFICE);
+        let a_str = a.to_string_lossy().into_owned();
+        let b_str = b.to_string_lossy().into_owned();
+
+        let options = parse(["-c", a_str.as_str(), "-c", b_str.as_str()]).unwrap();
+        let configs = build_configs(&options).unwrap();
+
+        assert_eq!(configs.len(), 2);
+        assert_eq!(configs[0].get_network_identity().network_name, "home");
+        assert_eq!(configs[0].get_hostname(), "file-home");
+        assert_eq!(
+            configs[0].get_listeners().unwrap()[0].as_str(),
+            "tcp://0.0.0.0:11010"
+        );
+        assert_eq!(configs[1].get_network_identity().network_name, "office");
+        assert_eq!(configs[1].get_hostname(), "file-office");
+        assert_eq!(
+            configs[1].get_listeners().unwrap()[0].as_str(),
+            "tcp://0.0.0.0:11011"
+        );
+
+        std::fs::remove_file(&a).ok();
+        std::fs::remove_file(&b).ok();
+    }
+
+    #[test]
+    fn cli_network_overrides_target_only_the_named_config_file() {
+        let a = write_temp_config("match-a", MULTI_HOME);
+        let b = write_temp_config("match-b", MULTI_OFFICE);
+        let a_str = a.to_string_lossy().into_owned();
+        let b_str = b.to_string_lossy().into_owned();
+
+        let options = parse([
+            "-c",
+            a_str.as_str(),
+            "-c",
+            b_str.as_str(),
+            "--network-name",
+            "home",
+            "--hostname",
+            "cli-home",
+            "--enable-kcp-proxy",
+            "--private-group",
+            "office#office-secret",
+        ])
+        .unwrap();
+        let configs = build_configs(&options).unwrap();
+
+        assert_eq!(configs.len(), 2);
+        assert_eq!(configs[0].get_network_identity().network_name, "home");
+        assert_eq!(configs[0].get_hostname(), "cli-home");
+        // 未被 --network-name 命中的文件保持原样（节点级开关仍然生效）。
+        assert_eq!(configs[1].get_hostname(), "file-office");
+        for config in &configs {
+            assert_eq!(config.get_flags().enable_kcp_proxy, Some(true));
+            assert_eq!(config.get_private_groups().len(), 1);
+            assert_eq!(config.get_private_groups()[0].network_name, "office");
+        }
+
+        std::fs::remove_file(&a).ok();
+        std::fs::remove_file(&b).ok();
+    }
+
+    #[test]
+    fn multiple_config_files_reject_ambiguous_or_unmatched_cli_network_options() {
+        let a = write_temp_config("ambig-a", MULTI_HOME);
+        let b = write_temp_config("ambig-b", MULTI_OFFICE);
+        let a_str = a.to_string_lossy().into_owned();
+        let b_str = b.to_string_lossy().into_owned();
+
+        let ambiguous = parse([
+            "-c",
+            a_str.as_str(),
+            "-c",
+            b_str.as_str(),
+            "--hostname",
+            "x",
+        ])
+        .unwrap();
+        assert!(build_configs(&ambiguous).is_err());
+
+        let unmatched = parse([
+            "-c",
+            a_str.as_str(),
+            "-c",
+            b_str.as_str(),
+            "--network-name",
+            "other",
+        ])
+        .unwrap();
+        assert!(build_configs(&unmatched).is_err());
+
+        // 节点级开关不需要 --network-name，作用于所有实例。
+        let global_only = parse([
+            "-c",
+            a_str.as_str(),
+            "-c",
+            b_str.as_str(),
+            "--no-tun",
+            "--enable-kcp-proxy",
+        ])
+        .unwrap();
+        let configs = build_configs(&global_only).unwrap();
+        assert_eq!(configs.len(), 2);
+        for config in &configs {
+            assert_eq!(config.get_flags().no_tun, Some(true));
+            assert_eq!(config.get_flags().enable_kcp_proxy, Some(true));
+        }
+
+        std::fs::remove_file(&a).ok();
+        std::fs::remove_file(&b).ok();
+    }
+
+    #[test]
+    fn default_listener_is_only_filled_in_for_single_network_runs() {
+        let body = r#"
+[network_identity]
+network_name = "home"
+"#;
+        let a = write_temp_config("listener-a", body);
+        let b = write_temp_config("listener-b", body);
+        let a_str = a.to_string_lossy().into_owned();
+        let b_str = b.to_string_lossy().into_owned();
+
+        let single = parse(["-c", a_str.as_str()]).unwrap();
+        let configs = build_configs(&single).unwrap();
+        assert_eq!(configs[0].get_listeners().unwrap().len(), 2);
+
+        let multi = parse(["-c", a_str.as_str(), "-c", b_str.as_str()]).unwrap();
+        let configs = build_configs(&multi).unwrap();
+        assert!(configs.iter().all(|config| config.get_listeners().is_none()));
+
+        std::fs::remove_file(&a).ok();
+        std::fs::remove_file(&b).ok();
     }
 }

@@ -22,7 +22,7 @@ env:
   CARGO_TERM_COLOR: always
   # Bump this when the binary actually changes behaviour; the release tag
   # also carries the build date and commit so every build keeps its own entry.
-  LITE_VERSION: "0.3.3"
+  LITE_VERSION: "0.3.4"
 
 permissions:
   contents: write
@@ -311,10 +311,14 @@ jobs:
 
             `easytier-lite` is a command-line-only EasyTier node for small routers:
             it exports a LAN subnet to the virtual network (`--proxy-networks`) and
-            gates foreign networks with `--private-group`. It loads an official
-            `easytier-core` TOML config file via `-c/--config-file`; explicit CLI
-            flags override the matching file fields. No config server and no clap:
-            the built-in flags are the whole surface otherwise.
+            gates foreign networks with `--private-group`. It loads one or more official
+            `easytier-core` TOML config files via `-c/--config-file` (repeatable,
+            comma-separated, or several paths after one `-c`); each file runs as
+            its own network instance concurrently, like `easytier-core`. With one
+            file, explicit CLI flags override matching fields; with several files
+            they apply only to the file whose `network_name` matches
+            `--network-name`. No config server and no clap: the built-in flags are
+            the whole surface otherwise.
 
             Linux binaries are static musl, UPX packed. Every target is UPX
             (lzma) packed when the format is supported; binaries UPX cannot

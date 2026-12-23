@@ -232,6 +232,23 @@
 - 未指定 `--config-file` 时行为与之前完全一致；无配置文件的 CLI 用法仍要求
   `--network-name`。
 
+### 25. 多配置文件并发实例（0.3.4 起）
+
+- 官方 `easytier-core` 的 `--config-file` 是 `Option<Vec<PathBuf>>`（`num_args=1..` +
+  `value_delimiter=','` + 可重复），每个文件各自 `run_network_instance`，多网络同时跑。
+- lite 0.3.3 把 `-c` 写成 `Option<String>` 只建单实例，是漏实现的兼容缺口；0.3.4 修复：
+  `-c a.toml -c b.toml`、`-c a.toml b.toml`、`-c a.toml,b.toml` 均支持，同一 manager
+  下逐个创建实例，共用一个只读 RPC（127.0.0.1:15888）。
+- 命令行覆盖规则对齐官方：单文件（或无文件）沿用原逻辑；多文件时网络级选项
+  （network_secret/hostname/ipv4/dhcp/peers/listeners/no_listener/proxy_networks/
+  exit_nodes）只作用于 `network_name` 与 `--network-name` 匹配的那份文件；多文件
+  且未给 `--network-name` 却给了这类选项会直接报错，避免静默忽略；无匹配文件也报错。
+  节点级策略（角色/路由 flags、`--private-group`）对所有实例生效。
+- 默认 listeners（tcp+udp 0.0.0.0:11010）只在单网络模式回填；多文件时各文件必须
+  自备 listeners/ipv4/hostname/peers，否则不监听（避免抢同一端口）。
+- 多实例共用同一配置内容（同 IP/hostname/监听端口）会被 core 报端口/地址冲突，需每份
+  文件自成一套配置。
+
 ---
 
 ## 附：体积演进参考（mipsel zip）

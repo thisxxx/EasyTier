@@ -1,9 +1,11 @@
 # easytier-lite
 
 A stripped-down EasyTier node meant for old routers: no config server, no
-clap — a dozen flags are the whole surface, with an optional official TOML
-config file (`-c/--config-file`; command-line flags override same-name fields
-and uncompiled features are ignored). Built with
+clap — a dozen flags are the whole surface, with optional official TOML
+config files (`-c/--config-file`, repeatable — each file runs as its own
+network instance concurrently; with one file command-line flags override
+same-name fields, with several they target the file whose `network_name`
+matches `--network-name`; uncompiled features are ignored). Built with
 `--profile mini` (opt-level `z`, LTO, panic=abort, strip) and UPX packed, so a
 mipsel binary lands around 1.9 MB.
 
