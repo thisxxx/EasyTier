@@ -186,8 +186,12 @@ jobs:
             curl -sL "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz" | tar xJf -
             UPX=./upx-${UPX_VERSION}-amd64_linux/upx
           elif [[ "$RUNNER_OS" == "Windows" ]]; then
-            curl -sLo upx.zip "https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-win64.zip"
-            unzip -oq upx.zip
+            curl -fsSLo upx.zip "https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-win64.zip"
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -oq upx.zip
+            else
+              powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive -Force -LiteralPath 'upx.zip' -DestinationPath '.'"
+            fi
             UPX=./upx-4.2.4-win64/upx.exe
           else
             brew install upx
