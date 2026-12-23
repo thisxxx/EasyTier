@@ -311,8 +311,10 @@ jobs:
 
             `easytier-lite` is a command-line-only EasyTier node for small routers:
             it exports a LAN subnet to the virtual network (`--proxy-networks`) and
-            gates foreign networks with `--private-group`. It carries no config file,
-            no config server and no clap — ten flags are the whole surface.
+            gates foreign networks with `--private-group`. It loads an official
+            `easytier-core` TOML config file via `-c/--config-file`; explicit CLI
+            flags override the matching file fields. No config server and no clap:
+            the built-in flags are the whole surface otherwise.
 
             Linux binaries are static musl, UPX packed. Every target is UPX
             (lzma) packed when the format is supported; binaries UPX cannot
