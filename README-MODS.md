@@ -44,7 +44,8 @@
     "https://github.com/thisxxx/EasyTier/blob/main/script/install.sh?raw=true"
   bash -n /tmp/easytier-install.sh && sudo bash /tmp/easytier-install.sh install
 
-  # 二进制默认直连 GitHub 下载（curl -fL --http1.1 --retry 3，失败立即退出）；
+  # 二进制默认直连 GitHub 下载（curl -fL --http1.1 -C -，断点续传 + 最多 10 次重试，
+  # 低速 30s 自动重来；失败时保留 /tmp/easytier_tmp_install.zip，重跑同一命令即可续传）；
   # 需要代理时传 --gh-proxy <代理地址>；--no-gh-proxy 保留兼容（默认即直连）
   # 卸载（会删整个安装目录含 config，先备份私组配置）：sudo bash /tmp/easytier-install.sh uninstall
   ```
