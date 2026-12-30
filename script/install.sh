@@ -50,8 +50,9 @@ esac
 
 SKIP_FOLDER_VERIFY=false
 SKIP_FOLDER_FIX=false
-NO_GH_PROXY=false
-GH_PROXY='https://ghfast.top/'
+# Direct GitHub download by default; enable a proxy explicitly with --gh-proxy URL.
+NO_GH_PROXY=true
+GH_PROXY=''
 
 COMMEND=$1
 shift
@@ -68,9 +69,10 @@ while [[ "$#" -gt 0 ]]; do
         --skip-folder-verify) SKIP_FOLDER_VERIFY=true ;;
         --skip-folder-fix) SKIP_FOLDER_FIX=true ;;
         --no-gh-proxy) NO_GH_PROXY=true ;;
-        --gh-proxy) 
+        --gh-proxy)
             if [ -n "$2" ]; then
                 GH_PROXY=$2
+                NO_GH_PROXY=false
                 shift
             else
                 echo "Error: --gh-proxy requires a URL"
@@ -221,9 +223,14 @@ INSTALL() {
   echo -e "\r\n${GREEN_COLOR}Downloading EasyTier $LATEST_VERSION ...${RES}"
   rm -rf /tmp/easytier_tmp_install.zip
   BASE_URL="https://github.com/thisxxx/EasyTier/releases/download/core-latest/easytier-linux-${ARCH}.zip"
-  DOWNLOAD_URL=$($NO_GH_PROXY && echo "$BASE_URL" || echo "${GH_PROXY}${BASE_URL}")
+  DOWNLOAD_URL=$($NO_GH_PROXY || [ -z "$GH_PROXY" ] && echo "$BASE_URL" || echo "${GH_PROXY}${BASE_URL}")
   echo -e "Download URL: ${GREEN_COLOR}${DOWNLOAD_URL}${RES}"
-  curl -L ${DOWNLOAD_URL} -o /tmp/easytier_tmp_install.zip $CURL_BAR
+  curl -fL --http1.1 --retry 3 ${DOWNLOAD_URL} -o /tmp/easytier_tmp_install.zip $CURL_BAR
+  if [ $? -ne 0 ]; then
+    echo -e "${RED_COLOR}Download failed!${RES} Check network or try --gh-proxy <URL>."
+    rm -rf /tmp/easytier_tmp_install.zip
+    exit 1
+  fi
 
   # Unzip resource
   echo -e "\r\n${GREEN_COLOR}Unzip resource ...${RES}"
@@ -428,12 +435,12 @@ UPDATE() {
   echo -e "${GREEN_COLOR}Downloading new version to temporary directory: $TEMP_UPDATE_DIR${RES}"
   
   BASE_URL="https://github.com/thisxxx/EasyTier/releases/download/core-latest/easytier-linux-${ARCH}.zip"
-  DOWNLOAD_URL=$($NO_GH_PROXY && echo "$BASE_URL" || echo "${GH_PROXY}${BASE_URL}")
-  
+  DOWNLOAD_URL=$($NO_GH_PROXY || [ -z "$GH_PROXY" ] && echo "$BASE_URL" || echo "${GH_PROXY}${BASE_URL}")
+
   echo -e "Download URL: ${GREEN_COLOR}${DOWNLOAD_URL}${RES}"
-  curl -L ${DOWNLOAD_URL} -o "$TEMP_UPDATE_DIR/easytier.zip" $CURL_BAR
+  curl -fL --http1.1 --retry 3 ${DOWNLOAD_URL} -o "$TEMP_UPDATE_DIR/easytier.zip" $CURL_BAR
   if [ $? -ne 0 ]; then
-      echo -e "${RED_COLOR}Download failed!${RES}"
+      echo -e "${RED_COLOR}Download failed!${RES} Check network or try --gh-proxy <URL>."
       rm -rf "$TEMP_UPDATE_DIR"
       exit 1
   fi
