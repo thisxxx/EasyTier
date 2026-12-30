@@ -44,8 +44,8 @@
     "https://github.com/thisxxx/EasyTier/blob/main/script/install.sh?raw=true"
   bash -n /tmp/easytier-install.sh && sudo bash /tmp/easytier-install.sh install
 
-  # 脚本下载二进制默认走 ghfast.top 代理；卡住时末尾加 --no-gh-proxy 直连，或 --gh-proxy <代理地址>
-  # 例：sudo bash /tmp/easytier-install.sh install --no-gh-proxy
+  # 二进制默认直连 GitHub 下载（curl -fL --http1.1 --retry 3，失败立即退出）；
+  # 需要代理时传 --gh-proxy <代理地址>；--no-gh-proxy 保留兼容（默认即直连）
   # 卸载（会删整个安装目录含 config，先备份私组配置）：sudo bash /tmp/easytier-install.sh uninstall
   ```
 
