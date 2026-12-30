@@ -2195,7 +2195,6 @@ impl PeerConnectionAdmission {
             && !foreign_network_allowed
             && !private_group_allowed
         {
-            self.release_reserved_peer_id(&peer_network_name);
             return Err(Error::SecretKeyError(
                 "private mode is turned on, foreign network secret mismatch".to_string(),
             ));
