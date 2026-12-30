@@ -2195,7 +2195,8 @@ impl PeerConnectionAdmission {
             && !foreign_network_allowed
             && !private_group_allowed
         {
-            self.release_reserved_peer_id(&peer_network_name);
+            // 2.7.2 uses a RAII `ReservedPeerId` guard that releases the
+            // reservation on return, so no explicit release call is needed.
             return Err(Error::SecretKeyError(
                 "private mode is turned on, foreign network secret mismatch".to_string(),
             ));
