@@ -14,7 +14,7 @@
   - `feature/lite`（本地工作分支 `lite-policy`，worktree `D:/EasyTier-litecfg`）：自有版本序列，当前 **0.3.5**（`easytier-contrib/easytier-lite/Cargo.toml:4`、`.github/workflows/lite.yml:25`）；基线已 rebase 到上游 2.7.2（main `b8709500`）。
 - **核心原则**：**「更新＝在保留自有修改特性前提下同步上游，更新完逐项验回」**。任何上游合并 / rebase 之后，必须按第 8 节清单逐条验证，禁止直接用官网 release 二进制替换设备上的 fork 二进制（官网 full 包没有 `--private-group`，会破坏私组准入）。
 - **同步可用 diff 基线**：`git diff remotes/upstream/main...main`（main 自研全量）与 `git diff main...lite-policy`（lite 自研全量）。两个 worktree 各存一份本文件：`D:/EasyTier/README-MODS.md`、`D:/EasyTier-litecfg/README-MODS.md`。
-- **当前线上状态（2026-12-30 核实，操作前须复查）**：仓库代码已同步到 2.7.2 / 0.3.5，但当时 fork 的 GitHub Actions 被禁用，`core-latest` 仍为 12-04 的 **2.7.1-62f6efea** full 构建，250 运行该版本；尚无 2.7.2 full 与 0.3.5 的已发布固件/二进制。
+- **当前线上状态（2026-12-30 完成，操作前须复查）**：Actions 已恢复。main 2.7.2（`301e80c1` + 私组 RAII guard 修复）已构建发布到 `core-latest`，x86_64 zip 32,287,341 B（较 2.7.1 +3.41%）；250 四组件已升至 `2.7.2-301e80c1-20261230`，私组/list-foreign/config.toml/`web_enabled=0`/监听全部验回通过，旧二进制备份 `/root/et-bak-20261230/`。feature/lite 0.3.5（`a457ffa5`）已发布 `lite-v0.3.5-20261230-a457ffa`，mipsel zip 2,207,605 B（+1.51%）、mipsel_24kc ipk 2,216,550 B，产物在 `D:/core-272/`、`D:/lite-035/`。
 
 ---
 
