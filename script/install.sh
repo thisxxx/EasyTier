@@ -208,7 +208,7 @@ CHECK() {
 
 INSTALL() {
   # Get version number
-  RESPONSE=$(curl -s "https://api.github.com/repos/EasyTier/EasyTier/releases/latest")
+  RESPONSE=$(curl -s "https://api.github.com/repos/thisxxx/EasyTier/releases/tags/core-latest")
   LATEST_VERSION=$(echo "$RESPONSE" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
   LATEST_VERSION=$(echo -e "$LATEST_VERSION" | tr -d '[:space:]')
 
@@ -220,7 +220,7 @@ INSTALL() {
   # Download
   echo -e "\r\n${GREEN_COLOR}Downloading EasyTier $LATEST_VERSION ...${RES}"
   rm -rf /tmp/easytier_tmp_install.zip
-  BASE_URL="https://github.com/EasyTier/EasyTier/releases/latest/download/easytier-linux-${ARCH}-${LATEST_VERSION}.zip"
+  BASE_URL="https://github.com/thisxxx/EasyTier/releases/download/core-latest/easytier-linux-${ARCH}.zip"
   DOWNLOAD_URL=$($NO_GH_PROXY && echo "$BASE_URL" || echo "${GH_PROXY}${BASE_URL}")
   echo -e "Download URL: ${GREEN_COLOR}${DOWNLOAD_URL}${RES}"
   curl -L ${DOWNLOAD_URL} -o /tmp/easytier_tmp_install.zip $CURL_BAR
@@ -228,9 +228,11 @@ INSTALL() {
   # Unzip resource
   echo -e "\r\n${GREEN_COLOR}Unzip resource ...${RES}"
   unzip -o /tmp/easytier_tmp_install.zip -d $INSTALL_PATH/
-  mkdir $INSTALL_PATH/config
-  mv $INSTALL_PATH/easytier-linux-${ARCH}/* $INSTALL_PATH/
-  rm -rf $INSTALL_PATH/easytier-linux-${ARCH}/
+  mkdir -p $INSTALL_PATH/config
+  if [ -d "$INSTALL_PATH/easytier-linux-${ARCH}" ]; then
+    mv $INSTALL_PATH/easytier-linux-${ARCH}/* $INSTALL_PATH/
+    rm -rf $INSTALL_PATH/easytier-linux-${ARCH}/
+  fi
   chmod +x $INSTALL_PATH/easytier-core $INSTALL_PATH/easytier-cli
   if [ -f $INSTALL_PATH/easytier-core ] || [ -f $INSTALL_PATH/easytier-cli ]; then
     echo -e "${GREEN_COLOR} Download successfully! ${RES}"
@@ -410,7 +412,7 @@ UPDATE() {
 
   # 1. Get the latest version info (while service is still running)
   echo -e "${GREEN_COLOR}Checking for the latest version...${RES}"
-  RESPONSE=$(curl -s "https://api.github.com/repos/EasyTier/EasyTier/releases/latest")
+  RESPONSE=$(curl -s "https://api.github.com/repos/thisxxx/EasyTier/releases/tags/core-latest")
   LATEST_VERSION=$(echo "$RESPONSE" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
   LATEST_VERSION=$(echo -e "$LATEST_VERSION" | tr -d '[:space:]')
 
@@ -425,7 +427,7 @@ UPDATE() {
   TEMP_UPDATE_DIR=$(mktemp -d /tmp/easytier_update_XXXXXX)
   echo -e "${GREEN_COLOR}Downloading new version to temporary directory: $TEMP_UPDATE_DIR${RES}"
   
-  BASE_URL="https://github.com/EasyTier/EasyTier/releases/latest/download/easytier-linux-${ARCH}-${LATEST_VERSION}.zip"
+  BASE_URL="https://github.com/thisxxx/EasyTier/releases/download/core-latest/easytier-linux-${ARCH}.zip"
   DOWNLOAD_URL=$($NO_GH_PROXY && echo "$BASE_URL" || echo "${GH_PROXY}${BASE_URL}")
   
   echo -e "Download URL: ${GREEN_COLOR}${DOWNLOAD_URL}${RES}"
@@ -438,7 +440,10 @@ UPDATE() {
   
   unzip -o "$TEMP_UPDATE_DIR/easytier.zip" -d "$TEMP_UPDATE_DIR/"
   
-  NEW_CORE_FILE="$TEMP_UPDATE_DIR/easytier-linux-${ARCH}/easytier-core"
+  NEW_CORE_FILE="$TEMP_UPDATE_DIR/easytier-core"
+  if [ ! -f "$NEW_CORE_FILE" ] && [ -f "$TEMP_UPDATE_DIR/easytier-linux-${ARCH}/easytier-core" ]; then
+    NEW_CORE_FILE="$TEMP_UPDATE_DIR/easytier-linux-${ARCH}/easytier-core"
+  fi
   if [ ! -f "$NEW_CORE_FILE" ]; then
       echo -e "${RED_COLOR}Extraction failed or the downloaded archive is invalid.${RES}"
       rm -rf "$TEMP_UPDATE_DIR"
@@ -479,7 +484,11 @@ UPDATE() {
   rm -f "$INSTALL_PATH/easytier-core" "$INSTALL_PATH/easytier-cli" "$INSTALL_PATH/LICENSE" "$INSTALL_PATH/README.md"
   
   # Move new files into the installation directory
-  mv "$TEMP_UPDATE_DIR/easytier-linux-${ARCH}"/* "$INSTALL_PATH/"
+  SRC_DIR="$TEMP_UPDATE_DIR"
+  if [ -d "$TEMP_UPDATE_DIR/easytier-linux-${ARCH}" ]; then
+    SRC_DIR="$TEMP_UPDATE_DIR/easytier-linux-${ARCH}"
+  fi
+  mv "$SRC_DIR"/easytier-* "$INSTALL_PATH/"
   chmod +x "$INSTALL_PATH/easytier-core" "$INSTALL_PATH/easytier-cli"
 
   # Restore configuration to prevent user-defined settings from being overwritten
