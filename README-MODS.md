@@ -31,8 +31,22 @@
 - `script/install.sh`：版本查询改 `https://api.github.com/repos/thisxxx/EasyTier/releases/tags/core-latest`，下载改 `https://github.com/thisxxx/EasyTier/releases/download/core-latest/easytier-linux-${ARCH}.zip`（不带版本号后缀）；兼容 fork zip 的扁平布局（无 `easytier-linux-${ARCH}/` 内层目录），`INSTALL()`/`UPDATE()` 均做两级目录回退。
 - 安装 / 更新命令（装的是带私组的 fork 版，不是官网版）：
   ```sh
+  # 基本安装（更新：把 install 换成 update）
   curl -fsSL "https://github.com/thisxxx/EasyTier/blob/main/script/install.sh?raw=true" | sudo bash -s install
-  # 更新：把 install 换成 update；代理拉不动时在末尾加 --no-gh-proxy
+
+  # 遇到 curl (18) HTTP/2 stream not closed cleanly 时用 HTTP/1.1 + 重试，并优先走 raw 直链
+  curl -fsSL --http1.1 --retry 5 --retry-all-errors \
+    "https://raw.githubusercontent.com/thisxxx/EasyTier/main/script/install.sh" \
+    | sudo bash -s install
+
+  # 更稳：先下载、语法校验再执行，避免管道中断执行半截脚本
+  curl -fL --http1.1 --retry 5 --retry-all-errors -o /tmp/easytier-install.sh \
+    "https://github.com/thisxxx/EasyTier/blob/main/script/install.sh?raw=true"
+  bash -n /tmp/easytier-install.sh && sudo bash /tmp/easytier-install.sh install
+
+  # 脚本下载二进制默认走 ghfast.top 代理；卡住时末尾加 --no-gh-proxy 直连，或 --gh-proxy <代理地址>
+  # 例：sudo bash /tmp/easytier-install.sh install --no-gh-proxy
+  # 卸载（会删整个安装目录含 config，先备份私组配置）：sudo bash /tmp/easytier-install.sh uninstall
   ```
 
 ### 6. 新增滚动发布工作流与 README
