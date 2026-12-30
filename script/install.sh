@@ -184,6 +184,36 @@ else
 fi
 
 
+# Resumable download with retries for unstable GitHub links.
+download_with_resume() {
+  local url="$1" out="$2" attempt=1 last_size=0 stalled=0 size rc
+  while [ "$attempt" -le 10 ]; do
+    curl -fL --http1.1 -C - --connect-timeout 20 --speed-limit 1000 --speed-time 30 \
+      "$url" -o "$out" $CURL_BAR
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+      return 0
+    fi
+    size=$(stat -c %s "$out" 2>/dev/null || echo 0)
+    if [ "$size" -le "$last_size" ]; then
+      stalled=$((stalled + 1))
+      if [ "$stalled" -ge 2 ]; then
+        echo -e "${YELLOW_COLOR}Download stalled, restarting from scratch...${RES}"
+        rm -f "$out"
+        last_size=0
+        stalled=0
+      fi
+    else
+      stalled=0
+    fi
+    last_size=$size
+    echo -e "${YELLOW_COLOR}Download interrupted (attempt ${attempt}/10, ${size} bytes received), resuming...${RES}"
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+  return 1
+}
+
 CHECK() {
   if ! $SKIP_FOLDER_VERIFY; then
     if [ -f "$INSTALL_PATH/easytier-core" ]; then
@@ -221,14 +251,11 @@ INSTALL() {
 
   # Download
   echo -e "\r\n${GREEN_COLOR}Downloading EasyTier $LATEST_VERSION ...${RES}"
-  rm -rf /tmp/easytier_tmp_install.zip
   BASE_URL="https://github.com/thisxxx/EasyTier/releases/download/core-latest/easytier-linux-${ARCH}.zip"
   DOWNLOAD_URL=$($NO_GH_PROXY || [ -z "$GH_PROXY" ] && echo "$BASE_URL" || echo "${GH_PROXY}${BASE_URL}")
   echo -e "Download URL: ${GREEN_COLOR}${DOWNLOAD_URL}${RES}"
-  curl -fL --http1.1 --retry 3 ${DOWNLOAD_URL} -o /tmp/easytier_tmp_install.zip $CURL_BAR
-  if [ $? -ne 0 ]; then
-    echo -e "${RED_COLOR}Download failed!${RES} Check network or try --gh-proxy <URL>."
-    rm -rf /tmp/easytier_tmp_install.zip
+  if ! download_with_resume "$DOWNLOAD_URL" /tmp/easytier_tmp_install.zip; then
+    echo -e "${RED_COLOR}Download failed!${RES} Partial file kept at /tmp/easytier_tmp_install.zip; re-run to resume, or try --gh-proxy <URL>."
     exit 1
   fi
 
@@ -438,12 +465,13 @@ UPDATE() {
   DOWNLOAD_URL=$($NO_GH_PROXY || [ -z "$GH_PROXY" ] && echo "$BASE_URL" || echo "${GH_PROXY}${BASE_URL}")
 
   echo -e "Download URL: ${GREEN_COLOR}${DOWNLOAD_URL}${RES}"
-  curl -fL --http1.1 --retry 3 ${DOWNLOAD_URL} -o "$TEMP_UPDATE_DIR/easytier.zip" $CURL_BAR
-  if [ $? -ne 0 ]; then
-      echo -e "${RED_COLOR}Download failed!${RES} Check network or try --gh-proxy <URL>."
+  if ! download_with_resume "$DOWNLOAD_URL" /tmp/easytier_update_partial.zip; then
+      echo -e "${RED_COLOR}Download failed!${RES} Partial file kept at /tmp/easytier_update_partial.zip; re-run to resume, or try --gh-proxy <URL>."
       rm -rf "$TEMP_UPDATE_DIR"
       exit 1
   fi
+  cp /tmp/easytier_update_partial.zip "$TEMP_UPDATE_DIR/easytier.zip"
+  rm -f /tmp/easytier_update_partial.zip
   
   unzip -o "$TEMP_UPDATE_DIR/easytier.zip" -d "$TEMP_UPDATE_DIR/"
   
