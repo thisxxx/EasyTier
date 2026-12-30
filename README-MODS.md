@@ -29,6 +29,11 @@
 ### 5. fork 安装脚本
 
 - `script/install.sh`：版本查询改 `https://api.github.com/repos/thisxxx/EasyTier/releases/tags/core-latest`，下载改 `https://github.com/thisxxx/EasyTier/releases/download/core-latest/easytier-linux-${ARCH}.zip`（不带版本号后缀）；兼容 fork zip 的扁平布局（无 `easytier-linux-${ARCH}/` 内层目录），`INSTALL()`/`UPDATE()` 均做两级目录回退。
+- 安装 / 更新命令（装的是带私组的 fork 版，不是官网版）：
+  ```sh
+  curl -fsSL "https://github.com/thisxxx/EasyTier/blob/main/script/install.sh?raw=true" | sudo bash -s install
+  # 更新：把 install 换成 update；代理拉不动时在末尾加 --no-gh-proxy
+  ```
 
 ### 6. 新增滚动发布工作流与 README
 
@@ -41,7 +46,7 @@
 
 - `src/main.rs`：手写参数解析（无 clap / 无 config server）、多实例构建。支持 `-c/--config-file` 多配置文件（重复、逗号、多路径，每文件一个并发实例；单文件时 CLI 覆盖同名文件字段且缺省补 `tcp+udp 0.0.0.0:11010`，多文件时网络级参数按 `--network-name` 匹配、节点级开关与 `--private-group` 作用于全部）、自有 `--private-group` 与 `--console-log-level`（仅控制台日志）、`--no-tun`（无 `--tun`）、与官网对齐且默认全关的 `--latency-first/--enable-exit-node/--exit-nodes/--relay-all-peer-rpc/--enable-kcp-proxy/--private-mode`。
 - `Cargo.toml`：自有版本序列（现 `0.3.5`），裁剪 feature 列表（`aes-gcm, dhcp-ipv4, dns-resolver, icmp-proxy, kcp, logging, management-rpc, proxy-cidr-monitor, smoltcp, tcp-hole-punch, tun`；未启用 `derp`）。
-- `luci/`：OpenWrt LuCI 页面、init 脚本、UCI 配置与打包脚本 `build-ipk.py`；init 传 `--enable-kcp-proxy`、`--exit-nodes`、`--private-mode` 等，不传 `--tun`，默认开 `private_mode=1`。
+- `luci/`：OpenWrt LuCI 页面、init 脚本、UCI 配置与打包脚本 `build-ipk.py`；init 传 `--enable-kcp-proxy`、`--exit-nodes`、`--private-mode` 等，不传 `--tun`，默认开 `private_mode=1`；OpenWrt 安装 `opkg install luci-app-easytier-lite_*.ipk`。
 - `README.md`、`PITFALLS.md`：精简版说明与踩坑记录。
 
 ### 8. 核心侧 lite 专属补丁
